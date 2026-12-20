@@ -1,6 +1,10 @@
 const express = require("express")
 const db = require("../config/db")
 const { updateAchievements } = require("../services/achievement.service")
+const taskDeletionRepository = require("../repositories/task-deletion.repository")
+const { TaskDeletionService, TaskNotFoundError } = require("../services/task-deletion.service")
+
+const taskDeletionService = new TaskDeletionService({ database: db, taskDeletionRepository })
 
 const router = express.Router()
 
@@ -887,79 +891,19 @@ router.put("/:id/restore", async (req, res) => {
 })
 
 router.delete("/:id/permanent", async (req, res) => {
-    let connection
-    let transactionStarted = false
     try {
-        connection = await db.getConnection()
-        await connection.beginTransaction()
-        transactionStarted = true
-
-        const [[task]] = await connection.execute(
-            "SELECT id FROM tasks WHERE id = ? AND user_id = ? FOR UPDATE",
-            [req.params.id, req.userId]
-        )
-        if (!task) {
-            await connection.rollback()
+        await taskDeletionService.permanentlyDelete(req.params.id, req.userId)
+        return res.json({ message: "Task permanently deleted" })
+    } catch (error) {
+        if (error instanceof TaskNotFoundError) {
             return res.status(404).json({ message: "Task not found" })
         }
 
-        // Nettoyer les dépendances connues avant suppression (transaction atomique).
-        // Les tables facultatives varient selon les versions déployées : ne pas faire
-        // échouer la suppression si une table secondaire n'existe pas.
-        const [tableRows] = await connection.query("SHOW TABLES")
-        const existingTables = new Set(
-            tableRows.map(row => String(Object.values(row)[0]))
-        )
-        const taskId = req.params.id
-        const userId = req.userId
-
-        const deleteByTask = [
-            ["task_themes", "task_id = ?", [taskId]],
-            ["task_daily_state", "task_id = ? AND user_id = ?", [taskId, userId]],
-            ["task_completions", "task_id = ? AND user_id = ?", [taskId, userId]],
-            ["habit_logs", "task_id = ? AND user_id = ?", [taskId, userId]],
-        ]
-        for (const [table, where, params] of deleteByTask) {
-            if (existingTables.has(table)) {
-                await connection.execute(`DELETE FROM ${table} WHERE ${where}`, params)
-            }
-        }
-
-        // Les sessions de concentration sont conservées, mais détachées de la tâche.
-        if (existingTables.has("flow_sessions")) {
-            await connection.execute("UPDATE flow_sessions SET task_id = NULL WHERE task_id = ?", [taskId])
-        }
-
-        // Détacher d'éventuelles références optionnelles à une tâche dans d'autres tables.
-        const referenceTables = ["notes", "notifications"]
-        for (const table of referenceTables) {
-            if (!existingTables.has(table)) continue
-            const [columns] = await connection.query(`SHOW COLUMNS FROM ${table}`)
-            if (columns.some(column => column.Field === "task_id")) {
-                await connection.execute(`DELETE FROM ${table} WHERE task_id = ? AND user_id = ?`, [taskId, userId])
-            }
-        }
-
-        const [deleted] = await connection.execute(
-            "DELETE FROM tasks WHERE id = ? AND user_id = ?",
-            [taskId, userId]
-        )
-        if (deleted.affectedRows === 0) {
-            throw new Error("La tâche n'a pas été supprimée. Vérifie qu'elle t'appartient.")
-        }
-
-        await connection.commit()
-        res.json({ message: "Task permanently deleted" })
-    } catch (err) {
-        if (connection && transactionStarted) {
-            try { await connection.rollback() } catch (rollbackError) {
-                console.error("[Grindly:Tasks] Rollback failed:", rollbackError)
-            }
-        }
-        console.error("[Grindly:Tasks] Permanent delete failed:", err)
-        res.status(500).json({ message: "Error deleting task", detail: err.message })
-    } finally {
-        if (connection) connection.release()
+        console.error("[Grindly:Tasks] Permanent delete failed:", error)
+        return res.status(500).json({
+            message: "Error deleting task",
+            detail: error.message,
+        })
     }
 })
 

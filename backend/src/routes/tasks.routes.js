@@ -903,17 +903,49 @@ router.delete("/:id/permanent", async (req, res) => {
             return res.status(404).json({ message: "Task not found" })
         }
 
-        // Nettoyer les dépendances avant la suppression pour éviter les erreurs
-        // de clés étrangères et garder la suppression atomique.
-        await connection.execute("DELETE FROM task_themes WHERE task_id = ?", [req.params.id])
-        await connection.execute("DELETE FROM task_daily_state WHERE task_id = ? AND user_id = ?", [req.params.id, req.userId])
-        await connection.execute("DELETE FROM task_completions WHERE task_id = ? AND user_id = ?", [req.params.id, req.userId])
-        await connection.execute("UPDATE flow_sessions SET task_id = NULL WHERE task_id = ?", [req.params.id])
-
-        await connection.execute(
-            "DELETE FROM tasks WHERE id = ? AND user_id = ?",
-            [req.params.id, req.userId]
+        // Nettoyer les dépendances connues avant suppression (transaction atomique).
+        // Les tables facultatives varient selon les versions déployées : ne pas faire
+        // échouer la suppression si une table secondaire n'existe pas.
+        const existingTables = new Set(
+            (await connection.query("SHOW TABLES")).map(row => Object.values(row)[0])
         )
+        const taskId = req.params.id
+        const userId = req.userId
+
+        const deleteByTask = [
+            ["task_themes", "task_id = ?", [taskId]],
+            ["task_daily_state", "task_id = ? AND user_id = ?", [taskId, userId]],
+            ["task_completions", "task_id = ? AND user_id = ?", [taskId, userId]],
+            ["habit_logs", "task_id = ? AND user_id = ?", [taskId, userId]],
+        ]
+        for (const [table, where, params] of deleteByTask) {
+            if (existingTables.has(table)) {
+                await connection.execute(`DELETE FROM ${table} WHERE ${where}`, params)
+            }
+        }
+
+        // Les sessions de concentration sont conservées, mais détachées de la tâche.
+        if (existingTables.has("flow_sessions")) {
+            await connection.execute("UPDATE flow_sessions SET task_id = NULL WHERE task_id = ?", [taskId])
+        }
+
+        // Détacher d'éventuelles références optionnelles à une tâche dans d'autres tables.
+        const referenceTables = ["notes", "notifications"]
+        for (const table of referenceTables) {
+            if (!existingTables.has(table)) continue
+            const [columns] = await connection.query(`SHOW COLUMNS FROM ${table}`)
+            if (columns.some(column => column.Field === "task_id")) {
+                await connection.execute(`DELETE FROM ${table} WHERE task_id = ? AND user_id = ?`, [taskId, userId])
+            }
+        }
+
+        const [deleted] = await connection.execute(
+            "DELETE FROM tasks WHERE id = ? AND user_id = ?",
+            [taskId, userId]
+        )
+        if (deleted.affectedRows === 0) {
+            throw new Error("La tâche n'a pas été supprimée. Vérifie qu'elle t'appartient.")
+        }
 
         await connection.commit()
         res.json({ message: "Task permanently deleted" })

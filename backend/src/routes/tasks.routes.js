@@ -1,6 +1,10 @@
 const express = require("express")
 const db = require("../config/db")
 const { updateAchievements } = require("../services/achievement.service")
+const taskDeletionRepository = require("../repositories/task-deletion.repository")
+const { TaskDeletionService, TaskNotFoundError } = require("../services/task-deletion.service")
+
+const taskDeletionService = new TaskDeletionService({ database: db, taskDeletionRepository })
 
 const router = express.Router()
 
@@ -646,32 +650,34 @@ router.get("/completions/today", async (req, res) => {
 
 router.get("/history", async (req, res) => {
     try {
+        const requestedStatus = req.query.status
+        const statusFilter = requestedStatus === "archived" || requestedStatus === "done"
+            ? requestedStatus
+            : null
+
         const [tasks] = await db.execute(`
             SELECT
                 t.*,
                 COUNT(tc.id) as total_completions,
-                DATEDIFF(
-                    COALESCE(t.completed_at, t.archived_at, NOW()),
-                    t.created_at
-                ) as lifespan_days,
-                th.name  as theme_name,
+                DATEDIFF(COALESCE(t.completed_at, t.archived_at, NOW()), t.created_at) as lifespan_days,
+                th.name as theme_name,
                 th.emoji as theme_emoji,
                 th.color as theme_color
             FROM tasks t
-            LEFT JOIN task_completions tc ON tc.task_id = t.id
+            LEFT JOIN task_completions tc ON tc.task_id = t.id AND tc.user_id = t.user_id
             LEFT JOIN themes th ON th.id = t.theme_id
             WHERE t.user_id = ?
               AND t.status IN ('done', 'archived')
+              AND (? IS NULL OR t.status = ?)
             GROUP BY t.id
-            ORDER BY COALESCE(t.completed_at, t.archived_at) DESC
-            LIMIT 100
-        `, [req.userId])
+            ORDER BY COALESCE(t.archived_at, t.completed_at, t.created_at) DESC
+            LIMIT 200
+        `, [req.userId, statusFilter, statusFilter])
 
         res.json(tasks)
-
     } catch (err) {
         console.error(err)
-        res.status(500).json({ message: "Error fetching history" })
+        res.status(500).json({ message: "Error fetching task history" })
     }
 })
 // COMPLETE task
@@ -885,46 +891,19 @@ router.put("/:id/restore", async (req, res) => {
 })
 
 router.delete("/:id/permanent", async (req, res) => {
-    let connection
-    let transactionStarted = false
     try {
-        connection = await db.getConnection()
-        await connection.beginTransaction()
-        transactionStarted = true
-
-        const [[task]] = await connection.execute(
-            "SELECT id FROM tasks WHERE id = ? AND user_id = ? FOR UPDATE",
-            [req.params.id, req.userId]
-        )
-        if (!task) {
-            await connection.rollback()
+        await taskDeletionService.permanentlyDelete(req.params.id, req.userId)
+        return res.json({ message: "Task permanently deleted" })
+    } catch (error) {
+        if (error instanceof TaskNotFoundError) {
             return res.status(404).json({ message: "Task not found" })
         }
 
-        // Nettoyer les dépendances avant la suppression pour éviter les erreurs
-        // de clés étrangères et garder la suppression atomique.
-        await connection.execute("DELETE FROM task_themes WHERE task_id = ?", [req.params.id])
-        await connection.execute("DELETE FROM task_daily_state WHERE task_id = ? AND user_id = ?", [req.params.id, req.userId])
-        await connection.execute("DELETE FROM task_completions WHERE task_id = ? AND user_id = ?", [req.params.id, req.userId])
-        await connection.execute("UPDATE flow_sessions SET task_id = NULL WHERE task_id = ?", [req.params.id])
-
-        await connection.execute(
-            "DELETE FROM tasks WHERE id = ? AND user_id = ?",
-            [req.params.id, req.userId]
-        )
-
-        await connection.commit()
-        res.json({ message: "Task permanently deleted" })
-    } catch (err) {
-        if (connection && transactionStarted) {
-            try { await connection.rollback() } catch (rollbackError) {
-                console.error("[Grindly:Tasks] Rollback failed:", rollbackError)
-            }
-        }
-        console.error("[Grindly:Tasks] Permanent delete failed:", err)
-        res.status(500).json({ message: "Error deleting task", detail: err.message })
-    } finally {
-        if (connection) connection.release()
+        console.error("[Grindly:Tasks] Permanent delete failed:", error)
+        return res.status(500).json({
+            message: "Error deleting task",
+            detail: error.message,
+        })
     }
 })
 

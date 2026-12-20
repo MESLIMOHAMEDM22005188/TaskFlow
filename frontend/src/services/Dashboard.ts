@@ -340,7 +340,10 @@ export function useDashboard() {
             await apiDeleteTask(taskId)
             setTasks(prev => prev.filter(t => t.id !== taskId))
             setDailyState(prev => { const next = new Map(prev); next.delete(taskId); return next })
-        } catch (err) { console.error(err) }
+        } catch (err) {
+            console.error("Échec de l'archivage de la tâche :", err)
+            setActionError(err instanceof Error ? err.message : "Impossible d'archiver cette tâche. Vérifie ta connexion puis réessaie.")
+        }
     }
 
     async function handleDeleteTheme(id: number) {
@@ -369,8 +372,7 @@ export function useDashboard() {
             })
         } catch (err) {
             console.error("Impossible de supprimer définitivement la tâche :", err)
-            const message = err instanceof Error ? err.message : "Erreur inconnue"
-            alert(`La suppression a échoué : ${message}`)
+            setActionError(err instanceof Error ? err.message : "Impossible de supprimer cette tâche. Vérifie ta connexion puis réessaie.")
         }
     }
 

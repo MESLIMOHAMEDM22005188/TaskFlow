@@ -11,7 +11,7 @@ export default function Login() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [verificationEmail, setVerificationEmail] = useState("");
-    const [showRecovery, setShowRecovery] = useState(false);
+    const [showRecovery] = useState(false);
     const [recoveryUsername, setRecoveryUsername] = useState("");
     const [recoveryChallenge, setRecoveryChallenge] = useState("");
     const [challengeId, setChallengeId] = useState("");

@@ -1,0 +1,2 @@
+fn() -> impl futures_util::Future<Output = PreEscaped<std::string::String>> {home}
+fn() -> impl futures_util::Future<Output = PreEscaped<std::string::String>> {home}: Handler<_, _>

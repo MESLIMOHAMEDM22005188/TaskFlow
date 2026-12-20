@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Grindly</string>
+    <string name="title_activity_main">Grindly</string>
+    <string name="package_name">com.grindly.app</string>
+    <string name="custom_url_scheme">com.grindly.app</string>
+</resources>

@@ -906,8 +906,9 @@ router.delete("/:id/permanent", async (req, res) => {
         // Nettoyer les dépendances connues avant suppression (transaction atomique).
         // Les tables facultatives varient selon les versions déployées : ne pas faire
         // échouer la suppression si une table secondaire n'existe pas.
+        const [tableRows] = await connection.query("SHOW TABLES")
         const existingTables = new Set(
-            (await connection.query("SHOW TABLES")).map(row => Object.values(row)[0])
+            tableRows.map(row => String(Object.values(row)[0]))
         )
         const taskId = req.params.id
         const userId = req.userId

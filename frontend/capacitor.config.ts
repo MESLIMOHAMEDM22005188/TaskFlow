@@ -1,15 +1,9 @@
-import type { CapacitorConfig } from '@capacitor/cli'
+import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.grindly.app',
   appName: 'Grindly',
-  webDir: 'dist',
-  server: {
-    androidScheme: 'https',
-  },
-  android: {
-    allowMixedContent: false,
-  },
-}
+  webDir: 'dist'
+};
 
-export default config
+export default config;

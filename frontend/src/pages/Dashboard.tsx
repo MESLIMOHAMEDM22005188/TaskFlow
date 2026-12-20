@@ -517,7 +517,7 @@ export function Dashboard() {
                         <button type="button" className="task-confirm-close" onClick={dismissActionError} aria-label="Fermer la fenêtre">×</button>
                         <div className="task-confirm-icon" aria-hidden="true"><span>!</span></div>
                         <p className="task-confirm-eyebrow">ACTION NON ENREGISTRÉE</p>
-                        <h2 id="task-error-title">Impossible de valider la tâche</h2>
+                        <h2 id="task-error-title">Action impossible</h2>
                         <p className="task-confirm-description">{actionError}</p>
                         <div className="task-confirm-actions">
                             <button type="button" className="main-button" onClick={dismissActionError}>Compris</button>
